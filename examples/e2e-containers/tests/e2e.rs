@@ -11,7 +11,7 @@
 //! no stdin, and the RPC channel needs one.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -23,6 +23,10 @@ use testcontainers::{
     core::{ExecCommand, WaitFor, wait::HealthWaitStrategy},
     runners::{AsyncBuilder as _, AsyncRunner as _},
 };
+
+fn build_variant(feature: &str) -> PathBuf {
+    test_support::build_variant(Path::new(env!("CARGO_MANIFEST_DIR")), feature)
+}
 
 /// Built from `Containerfile.systemd`.
 const IMAGE_NAME: &str = "cindy-e2e-systemd";
@@ -84,58 +88,6 @@ async fn image() -> GenericImage {
         })
         .await;
     GenericImage::new(IMAGE_NAME, TAG)
-}
-
-/// Memoised under a lock, as in e2e-localhost: concurrent builds into
-/// one target dir hand out half-linked binaries (`ETXTBSY`).
-fn build_variant(feature: &str) -> PathBuf {
-    static BUILT: OnceLock<std::sync::Mutex<std::collections::HashMap<String, PathBuf>>> =
-        OnceLock::new();
-    let mut cache = BUILT
-        .get_or_init(Default::default)
-        .lock()
-        .expect("build cache mutex poisoned");
-    if let Some(path) = cache.get(feature) {
-        return path.clone();
-    }
-
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    let target_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target-e2e")
-        .join(feature);
-
-    let output = Command::new(env!("CARGO"))
-        .args([
-            "build",
-            "--message-format=json-render-diagnostics",
-            "--manifest-path",
-        ])
-        .arg(&manifest)
-        .args([
-            "--no-default-features",
-            "--features",
-            feature,
-            "--target-dir",
-        ])
-        .arg(&target_dir)
-        .stderr(Stdio::inherit())
-        .output()
-        .expect("failed to spawn cargo build");
-
-    assert!(
-        output.status.success(),
-        "cargo build --features {feature} failed"
-    );
-
-    let stdout = String::from_utf8(output.stdout).expect("cargo output not utf-8");
-    let path = stdout
-        .lines()
-        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter_map(|j| j["executable"].as_str().map(PathBuf::from))
-        .next_back()
-        .unwrap_or_else(|| panic!("no executable in cargo output for feature {feature}"));
-    cache.insert(feature.to_owned(), path.clone());
-    path
 }
 
 /// Ready when the image's HEALTHCHECK passes (`degraded` counts: normal
@@ -245,8 +197,7 @@ async fn start_play(
     host.stage_worker().await;
     let (mut worker_stdin, mut worker_output) = host.start_worker().await;
 
-    let context_file = tempfile::NamedTempFile::new().expect("create context file");
-    std::fs::write(context_file.path(), host_context.to_string()).expect("write host context");
+    let context_file = test_support::host_context_file(host_context);
 
     // Async, because the worker side (bollard) has no blocking form.
     let mut orch_cmd = tokio::process::Command::new(&orchestrator_bin);

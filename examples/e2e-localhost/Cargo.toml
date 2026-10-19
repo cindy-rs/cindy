@@ -27,6 +27,7 @@ futures-util = { workspace = true, optional = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+test-support = { path = "../test-support" }
 postcard = { workspace = true, features = ["alloc"] }
 uuid = { workspace = true, features = ["serde"] }
 serde_json = { workspace = true }

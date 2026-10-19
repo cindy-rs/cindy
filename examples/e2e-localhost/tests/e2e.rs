@@ -2,9 +2,12 @@ use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
 
 use sha2::Digest as _;
+
+fn build_variant(feature: &str) -> PathBuf {
+    test_support::build_variant(Path::new(env!("CARGO_MANIFEST_DIR")), feature)
+}
 
 /// Body the in-process HTTP server returns, and that the play downloads.
 const FETCH_BODY: &[u8] = b"downloaded-by-cindy-fetch-module\n";
@@ -13,77 +16,9 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Sealed exactly as `cindy secret seal` does.
-fn seal_string(key: &cindy::secret::crypto::VaultKey, value: &str) -> Vec<u8> {
-    let payload = cindy::secret::SealedPayload {
-        value: cindy::__reexports::postcard::to_allocvec(value)
-            .expect("postcard serialise the secret value"),
-        source: value.to_owned(),
-    };
-    let plaintext = cindy::__reexports::postcard::to_allocvec(&payload)
-        .expect("postcard serialise the SealedPayload");
-    cindy::secret::crypto::seal(key, &plaintext).expect("seal the e2e secret")
-}
-
 fn b64(bytes: &[u8]) -> String {
     use cindy::__reexports::base64::Engine as _;
     cindy::__reexports::base64::engine::general_purpose::STANDARD.encode(bytes)
-}
-
-/// One build per feature set, memoised under a lock: concurrent tests
-/// building into one target dir would exec a binary another cargo is
-/// still linking (`ETXTBSY`). Its own target dir keeps it off the
-/// outer cargo's lock.
-fn build_variant(feature: &str) -> PathBuf {
-    static BUILT: OnceLock<std::sync::Mutex<std::collections::HashMap<String, PathBuf>>> =
-        OnceLock::new();
-    let mut cache = BUILT
-        .get_or_init(Default::default)
-        .lock()
-        .expect("build cache mutex poisoned");
-    if let Some(path) = cache.get(feature) {
-        return path.clone();
-    }
-
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    let target_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("target-e2e")
-        .join(feature);
-
-    let output = Command::new(env!("CARGO"))
-        .args([
-            "build",
-            "--message-format=json-render-diagnostics",
-            "--manifest-path",
-        ])
-        .arg(&manifest)
-        .args([
-            "--no-default-features",
-            "--features",
-            feature,
-            "--target-dir",
-        ])
-        .arg(&target_dir)
-        .stderr(Stdio::inherit())
-        .output()
-        .expect("failed to spawn cargo build");
-
-    assert!(
-        output.status.success(),
-        "cargo build --features {feature} failed"
-    );
-
-    // The last cargo "compiler-artifact" message with an executable is
-    // our binary.
-    let stdout = String::from_utf8(output.stdout).expect("cargo output not utf-8");
-    let path = stdout
-        .lines()
-        .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter_map(|j| j["executable"].as_str().map(PathBuf::from))
-        .next_back()
-        .unwrap_or_else(|| panic!("no executable in cargo output for feature {feature}"));
-    cache.insert(feature.to_owned(), path.clone());
-    path
 }
 
 /// A localhost server answering every request with `FETCH_BODY`.
@@ -246,8 +181,7 @@ fn start_play_with_worker(
     }
     let mut worker = worker_cmd.spawn().expect("spawn remote worker");
 
-    let context_file = tempfile::NamedTempFile::new().expect("create context file");
-    std::fs::write(context_file.path(), host_context.to_string()).expect("write host context");
+    let context_file = test_support::host_context_file(host_context);
 
     let mut orch_cmd = Command::new(&orchestrator_bin);
     orch_cmd
@@ -596,7 +530,7 @@ fn secret_reveals_on_the_worker_through_the_handshake() {
 
     let key = crypto::generate_vault_key();
     let plaintext = "e2e-secret-plaintext-7512";
-    let ciphertext_b64 = b64(&seal_string(&key, plaintext));
+    let ciphertext_b64 = test_support::seal_b64(&key, &plaintext, plaintext);
 
     let host_context = serde_json::json!({
         "name": "localhost",
@@ -768,7 +702,8 @@ fn missing_key_refuses_before_any_playbook_code_runs() {
     let empty_keys_dir = tempfile::tempdir().expect("create empty keys dir");
 
     let key = crypto::generate_vault_key();
-    let ciphertext_b64 = b64(&seal_string(&key, "plaintext-without-a-key"));
+    let ciphertext_b64 =
+        test_support::seal_b64(&key, &"plaintext-without-a-key", "plaintext-without-a-key");
 
     let host_context = serde_json::json!({
         "name": "localhost",

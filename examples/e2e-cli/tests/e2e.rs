@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 use tempfile::TempDir;
 
@@ -20,29 +20,11 @@ static PLAY_GATE: Mutex<()> = Mutex::new(());
 /// Built once, in debug — the CLI's logic is under test; the heavy
 /// builds are the fixture's, driven by the CLI.
 fn cindy_bin() -> PathBuf {
-    static BIN: OnceLock<PathBuf> = OnceLock::new();
-    BIN.get_or_init(|| {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .and_then(Path::parent)
-            .expect("e2e-cli sits two levels under the repo root");
-        let output = Command::new(env!("CARGO"))
-            .current_dir(root)
-            .args(["build", "-p", "cindy-cli"])
-            .output()
-            .expect("failed to spawn cargo build");
-        assert!(
-            output.status.success(),
-            "cargo build -p cindy-cli failed:\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        std::env::var_os("CARGO_TARGET_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| root.join("target"))
-            .join("debug")
-            .join("cindy")
-    })
-    .clone()
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("e2e-cli sits two levels under the repo root");
+    test_support::cargo_build(root, &["-p", "cindy-cli"])
 }
 
 /// Run `cindy play --local <args>` in the fixture workspace with the
@@ -222,8 +204,6 @@ fn check_mode_applies_nothing() {
 /// network) holding one sealed site of vault `rot` under a fresh key,
 /// spelled `prefix sealed_b64(..)`.
 fn rotation_workspace(prefix: &str) -> (TempDir, Vec<u8>) {
-    use base64::Engine as _;
-
     let ws = TempDir::new().expect("workspace tempdir");
     std::fs::write(
         ws.path().join("Cargo.toml"),
@@ -244,14 +224,7 @@ fn rotation_workspace(prefix: &str) -> (TempDir, Vec<u8>) {
     );
 
     let key = std::fs::read(ws.path().join("keys/rot.key")).unwrap();
-    let vault_key = cindy::secret::crypto::VaultKey::new(key.clone().try_into().unwrap());
-    let payload = cindy::secret::SealedPayload {
-        value: postcard::to_allocvec("hello").unwrap(),
-        source: "\"hello\"".to_owned(),
-    };
-    let blob =
-        cindy::secret::crypto::seal(&vault_key, &postcard::to_allocvec(&payload).unwrap()).unwrap();
-    let b64 = base64::engine::general_purpose::STANDARD.encode(blob);
+    let b64 = test_support::seal_b64(&test_support::vault_key(&key), &"hello", "\"hello\"");
     std::fs::write(
         ws.path().join("src/main.rs"),
         format!("fn main() {{\n    let _ = {prefix}sealed_b64(\"rot\", \"{b64}\");\n}}\n"),
@@ -274,8 +247,6 @@ fn rotate(ws: &TempDir) -> (bool, String) {
 
 #[test]
 fn rotate_reseals_onto_a_new_key_and_destroys_the_old() {
-    use base64::Engine as _;
-
     let (ws, old_key) = rotation_workspace("::cindy::Secret::");
     let (ok, stderr) = rotate(&ws);
     assert!(ok, "rotate failed: {stderr}");
@@ -289,17 +260,9 @@ fn rotate_reseals_onto_a_new_key_and_destroys_the_old() {
 
     let source = std::fs::read_to_string(ws.path().join("src/main.rs")).unwrap();
     let b64 = source.split('"').nth(3).expect("a sealed_b64 call");
-    let blob = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .unwrap();
-    let new_key = cindy::secret::crypto::VaultKey::new(new_key.try_into().unwrap());
-    let plaintext =
-        cindy::secret::crypto::unseal(&new_key, &blob).expect("site isn't on the new key");
-    let payload: cindy::secret::SealedPayload = postcard::from_bytes(&plaintext).unwrap();
-    assert_eq!(
-        postcard::from_bytes::<String>(&payload.value).unwrap(),
-        "hello"
-    );
+    let value: String = test_support::unseal_b64(&test_support::vault_key(&new_key), b64)
+        .expect("site isn't on the new key");
+    assert_eq!(value, "hello");
 }
 
 /// A file the scanner can't tokenise might hold a site of the vault;

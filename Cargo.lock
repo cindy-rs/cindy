@@ -1050,10 +1050,8 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 name = "e2e-cli"
 version = "0.4.0"
 dependencies = [
- "base64",
- "cindy",
- "postcard",
  "tempfile",
+ "test-support",
 ]
 
 [[package]]
@@ -1065,6 +1063,7 @@ dependencies = [
  "futures-util",
  "serde_json",
  "tempfile",
+ "test-support",
  "testcontainers",
  "tokio",
 ]
@@ -1079,6 +1078,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "test-support",
  "uuid",
 ]
 
@@ -3265,6 +3265,18 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "test-support"
+version = "0.4.0"
+dependencies = [
+ "base64",
+ "cindy",
+ "postcard",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
