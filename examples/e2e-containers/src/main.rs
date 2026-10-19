@@ -296,6 +296,46 @@ mod scenarios {
         if probe(&["dpkg-query", "-W", "sl"]).await.0 {
             cindy::bail!("dpkg-query still finds the removed package");
         }
+
+        // A failing postinst leaves a package half-configured (`iF`):
+        // on disk, neither installed nor gone. Remove must act on it.
+        command::shell(
+            "/bin/sh".into(),
+            r#"set -e
+            d=$(mktemp -d)
+            mkdir -p "$d/pkg/DEBIAN"
+            printf 'Package: cindy-broken\nVersion: 1.0\nArchitecture: all\nMaintainer: cindy <e2e@cindy.rs>\nDescription: half-configured on purpose\n' > "$d/pkg/DEBIAN/control"
+            printf '#!/bin/sh\nexit 1\n' > "$d/pkg/DEBIAN/postinst"
+            chmod 755 "$d/pkg/DEBIAN/postinst"
+            dpkg-deb --build "$d/pkg" "$d/broken.deb" >/dev/null
+            dpkg -i "$d/broken.deb" || true"#
+                .into(),
+            command::State::default(),
+        )
+        .await?
+        .exit_ok()?;
+        let dpkg_state = || {
+            probe(&[
+                "dpkg-query",
+                "-W",
+                "-f",
+                "${db:Status-Abbrev}",
+                "cindy-broken",
+            ])
+        };
+        let (_, state) = dpkg_state().await;
+        if state != "iF" {
+            cindy::bail!("setup didn't leave the package half-configured: {state:?}");
+        }
+        changes(
+            "remove of a half-configured package",
+            apt::remove("cindy-broken"),
+        )
+        .await?;
+        let (_, state) = dpkg_state().await;
+        if state.starts_with("iF") || state.chars().nth(1).is_some_and(|c| "iUHFtW".contains(c)) {
+            cindy::bail!("the half-configured package survived remove: {state:?}");
+        }
         Ok(())
     }
 }
