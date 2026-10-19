@@ -1,0 +1,5 @@
+error: `#[cindy::main]` must return a `Result` (e.g. `-> cindy::Result<()>`): the generated wrapper matches on `Ok`/`Err` to pick the process exit code
+ --> tests/ui/fail/main_not_result.rs:2:1
+  |
+2 | async fn main() {}
+  | ^^^^^^^^^^^^^^^

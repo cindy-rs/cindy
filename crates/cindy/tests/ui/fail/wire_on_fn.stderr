@@ -1,0 +1,5 @@
+error: `#[cindy::wire]` can only be applied to structs, enums, and unions
+ --> tests/ui/fail/wire_on_fn.rs:2:1
+  |
+2 | fn not_a_type() {}
+  | ^^^^^^^^^^^^^^^^^^

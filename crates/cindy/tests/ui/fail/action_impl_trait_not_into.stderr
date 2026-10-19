@@ -1,0 +1,5 @@
+error: `impl Into<T>` is the only impl-trait argument `#[action]` supports
+ --> tests/ui/fail/action_impl_trait_not_into.rs:2:16
+  |
+2 | fn show(value: impl std::fmt::Display) -> String {
+  |                ^^^^^^^^^^^^^^^^^^^^^^

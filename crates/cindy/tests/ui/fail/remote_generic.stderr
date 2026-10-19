@@ -1,0 +1,5 @@
+error: `#[cindy::remote]` functions cannot be generic
+ --> tests/ui/fail/remote_generic.rs:2:8
+  |
+2 | fn echo<T>(value: T) -> T {
+  |        ^^^

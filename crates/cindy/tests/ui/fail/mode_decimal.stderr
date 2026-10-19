@@ -1,0 +1,5 @@
+error: file modes are octal: write `0o644` (decimal 644 is a different mode)
+ --> tests/ui/fail/mode_decimal.rs:1:55
+  |
+1 | const MODE: cindy::builtin::path::Mode = cindy::mode!(644);
+  |                                                       ^^^

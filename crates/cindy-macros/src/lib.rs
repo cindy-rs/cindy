@@ -7,10 +7,33 @@ fn expand<T: syn::parse::Parse>(
     input: TokenStream,
     f: impl FnOnce(T) -> syn::Result<Tokens>,
 ) -> TokenStream {
+    expand_or(input, quote! {}, f)
+}
+
+/// On error, `fallback` is emitted after the error so the compiler
+/// doesn't pile follow-on errors onto ours: the item unexpanded, or
+/// for `main` a stub (`main` missing is an error of its own).
+fn expand_or<T: syn::parse::Parse>(
+    input: TokenStream,
+    fallback: Tokens,
+    f: impl FnOnce(T) -> syn::Result<Tokens>,
+) -> TokenStream {
     syn::parse(input)
         .and_then(f)
-        .unwrap_or_else(syn::Error::into_compile_error)
+        .unwrap_or_else(|e| {
+            let e = e.into_compile_error();
+            quote! { #e #fallback }
+        })
         .into()
+}
+
+/// [`expand_or`] with the attribute's own item as the fallback.
+fn expand_item<T: syn::parse::Parse>(
+    input: TokenStream,
+    f: impl FnOnce(T) -> syn::Result<Tokens>,
+) -> TokenStream {
+    let item = Tokens::from(input.clone());
+    expand_or(input, item, f)
 }
 
 fn error<T>(spanned: impl quote::ToTokens, msg: &str) -> syn::Result<T> {
@@ -168,7 +191,7 @@ fn linkable_lib(manifest: &str, has_src_lib_rs: bool) -> Option<String> {
 /// don't derive it again.)
 #[proc_macro_attribute]
 pub fn wire(_args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |item: Item| {
+    expand_item(input, |item: Item| {
         if !matches!(item, Item::Enum(_) | Item::Struct(_) | Item::Union(_)) {
             return error(
                 &item,
@@ -201,7 +224,7 @@ pub fn wire(_args: TokenStream, input: TokenStream) -> TokenStream {
 /// `#[cindy::remote]` fns and `secret!`s reach the worker.
 #[proc_macro_attribute]
 pub fn main(_args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |input: ItemFn| {
+    expand_or(input, quote! { fn main() {} }, |input: ItemFn| {
         let (attrs, vis, sig, block) = (&input.attrs, &input.vis, &input.sig, &input.block);
         let (output, inputs) = (&sig.output, &sig.inputs);
 
@@ -209,7 +232,7 @@ pub fn main(_args: TokenStream, input: TokenStream) -> TokenStream {
             if matches!(&**ty, syn::Type::Path(p) if p.path.segments.last().is_some_and(|s| s.ident == "Result")));
         if !returns_result {
             return error(
-                output,
+                sig,
                 "`#[cindy::main]` must return a `Result` (e.g. `-> cindy::Result<()>`): \
                  the generated wrapper matches on `Ok`/`Err` to pick the process exit code",
             );
@@ -313,7 +336,7 @@ pub fn main(_args: TokenStream, input: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro_attribute]
 pub fn inventory(_args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |input: ItemFn| {
+    expand_item(input, |input: ItemFn| {
         let (attrs, vis, sig, block) = (&input.attrs, &input.vis, &input.sig, &input.block);
         let (ident, asyncness, output) = (&sig.ident, &sig.asyncness, &sig.output);
         if !sig.inputs.is_empty() {
@@ -350,7 +373,7 @@ pub fn inventory(_args: TokenStream, input: TokenStream) -> TokenStream {
 /// error crosses with its whole chain (see `cindy::error`).
 #[proc_macro_attribute]
 pub fn remote(_args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |input: ItemFn| {
+    expand_item(input, |input: ItemFn| {
         let (attrs, vis, sig, block) = (&input.attrs, &input.vis, &input.sig, &input.block);
         if !sig.generics.params.is_empty() {
             return error(
@@ -485,7 +508,7 @@ pub fn remote(_args: TokenStream, input: TokenStream) -> TokenStream {
 /// ```
 #[proc_macro_attribute]
 pub fn action(_args: TokenStream, input: TokenStream) -> TokenStream {
-    expand(input, |func: ItemFn| {
+    expand_item(input, |func: ItemFn| {
         let (attrs, vis, sig, block) = (&func.attrs, &func.vis, &func.sig, &func.block);
         if !sig.generics.params.is_empty() {
             return error(

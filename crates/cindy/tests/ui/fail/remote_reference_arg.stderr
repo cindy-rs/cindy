@@ -1,0 +1,5 @@
+error: reference arguments are not allowed in `#[cindy::remote]` fns — arguments cross the wire and must be owned (e.g. `String` instead of `&str`)
+ --> tests/ui/fail/remote_reference_arg.rs:2:16
+  |
+2 | fn greet(name: &str) -> String {
+  |                ^^^^

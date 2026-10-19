@@ -1,0 +1,5 @@
+error: mode `0o17777` has bits outside 0o7777
+ --> tests/ui/fail/mode_out_of_range.rs:1:55
+  |
+1 | const MODE: cindy::builtin::path::Mode = cindy::mode!(0o17777);
+  |                                                       ^^^^^^^

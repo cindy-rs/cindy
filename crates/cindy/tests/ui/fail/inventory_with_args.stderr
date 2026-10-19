@@ -1,0 +1,5 @@
+error: `#[cindy::inventory]` functions must take no arguments
+ --> tests/ui/fail/inventory_with_args.rs:2:14
+  |
+2 | fn inventory(_region: String) -> cindy::Inventory<()> {
+  |              ^^^^^^^^^^^^^^^

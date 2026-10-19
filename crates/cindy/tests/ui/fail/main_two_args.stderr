@@ -1,0 +1,5 @@
+error: `#[cindy::main]` accepts at most one parameter (the host context, `cindy::Host<V>`)
+ --> tests/ui/fail/main_two_args.rs:2:15
+  |
+2 | async fn main(a: cindy::Host<()>, b: cindy::Host<()>) -> cindy::Result<()> {
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

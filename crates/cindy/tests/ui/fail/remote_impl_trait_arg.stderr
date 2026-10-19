@@ -1,0 +1,5 @@
+error: `impl Trait` arguments are not allowed in `#[cindy::remote]` fns — use a concrete type (`#[cindy::action]` supports `impl Into<T>`)
+ --> tests/ui/fail/remote_impl_trait_arg.rs:2:16
+  |
+2 | fn greet(name: impl Into<String>) -> String {
+  |                ^^^^^^^^^^^^^^^^^

@@ -85,6 +85,13 @@ raw `cargo check` only needs the file to exist.
   monorepo the suite lives in. Covers `--limit` selection end to end
   (tag, expression, unknown-term refusal), the run summary, and
   `--check` applying nothing.
+- `examples/test-support` — helpers the e2e harnesses share: building a
+  playbook half (`build_variant`), the host-context hand-off, sealing as
+  `cindy secret seal` does. Reach for it before writing a harness helper.
+- `crates/cindy/tests/ui` — trybuild snapshots of the macros' compile
+  errors (`tests/compile_fail.rs`). After an intended message change,
+  refresh with `TRYBUILD=overwrite cargo test -p cindy --test compile_fail`
+  and read the diff: a snapshot only pins what it shows.
 - `examples/snippet-check` — compile guard: `#[path]`-includes
   `web/src/snippets/*.rs` so the site's code examples can't drift from the real
   `cindy` API. Nothing executes; edit the snippets in `web/`, not here.
