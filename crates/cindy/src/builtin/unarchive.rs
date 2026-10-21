@@ -46,24 +46,23 @@ fn apply(state: State) -> crate::Result<super::Return> {
         Some(f) => f,
         None => Format::from_path(&state.src)?,
     };
-    let _ = crate::diff::note(
-        &mut std::io::stderr().lock(),
-        &format!(
-            "~ {} <- {} ({format:?})",
-            state.dest.display(),
-            state.src.display()
-        ),
-    );
-
     let archive = Archive::open(&state, format)?;
+    let from = format!("<- {} ({format:?})", state.src.display());
     // Listing first also trips the decompression ceiling before the
     // destination is touched.
-    match archive.list()? {
-        Some(entries) => render_summary(&entries, &state.dest),
-        None => eprintln!("  (entries not listed: listing would decompress to disk under --check)"),
-    }
+    let detail = match archive.list()? {
+        Some(entries) => format!("{from}\n{}", summary(&entries, &state.dest)),
+        None => {
+            crate::event::unexamined(format!(
+                "{}'s entries: listing would decompress to disk under --check",
+                state.src.display()
+            ));
+            from
+        }
+    };
+    let change = crate::event::changed(state.dest.display().to_string()).detail(detail);
     if crate::dry_run() {
-        return Ok(super::Return::Changed);
+        return Ok(change.report());
     }
     if !std::fs::symlink_metadata(&state.dest).is_ok_and(|md| md.is_dir()) {
         let super::path::Owner { user, group } = super::path::Owner::current();
@@ -75,7 +74,7 @@ fn apply(state: State) -> crate::Result<super::Return> {
         )?;
     }
     archive.extract(&state.dest)?;
-    Ok(super::Return::Changed)
+    Ok(change.report())
 }
 
 enum Archive<'a> {
@@ -291,7 +290,9 @@ impl Entry {
 /// Entries listed individually before the rest collapse into a count.
 const SUMMARY_LIST_CAP: usize = 20;
 
-fn render_summary(entries: &[Entry], dest: &Path) {
+fn summary(entries: &[Entry], dest: &Path) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
     let (mut added, mut changed, mut unchanged) = (0usize, 0usize, 0usize);
     for entry in entries {
         let (mark, count) = match entry.status(dest) {
@@ -304,16 +305,20 @@ fn render_summary(entries: &[Entry], dest: &Path) {
         };
         *count += 1;
         if added + changed <= SUMMARY_LIST_CAP {
-            eprintln!("  {mark} {}", entry.path.display());
+            let _ = writeln!(out, "{mark} {}", entry.path.display());
         }
     }
     if let Some(extra) = (added + changed)
         .checked_sub(SUMMARY_LIST_CAP)
         .filter(|&n| n > 0)
     {
-        eprintln!("  … and {extra} more");
+        let _ = writeln!(out, "… and {extra} more");
     }
-    eprintln!("  {added} added, {changed} changed, {unchanged} unchanged");
+    let _ = write!(
+        out,
+        "{added} added, {changed} changed, {unchanged} unchanged"
+    );
+    out
 }
 
 #[cfg(test)]

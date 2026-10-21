@@ -42,6 +42,7 @@ pub mod __reexports {
 pub mod builtin;
 pub mod check;
 pub mod diff;
+pub mod event;
 
 pub use cindy_macros::{action, inventory, main, mode, remote, wire};
 

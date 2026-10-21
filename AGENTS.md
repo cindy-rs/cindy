@@ -112,6 +112,13 @@ raw `cargo check` only needs the file to exist.
 - Builtins must stay idempotent: compute the full desired state, diff against live
   state, apply, and report `Changed`/`Unchanged` honestly. Never claim convergence
   that didn't happen.
+- Builtins don't print. What they did is an event (`cindy::event`): a
+  change is reported with `event::changed(..).report()`, which is also
+  the `Return::Changed` they return, so "reported" and "returned" can't
+  disagree. Workers send events over the RPC channel; the orchestrator
+  passes them to the CLI over `CINDY_EVENTS_SOCKET`; the CLI renders
+  them (`render.rs`). Every consumer — human output, `--headless`, the
+  test harness — reads the same events.
 - No shell string construction for process launches — argv vectors with `--`
   separators only.
 - Nothing cindy writes outlives a play on the target beyond the managed resources

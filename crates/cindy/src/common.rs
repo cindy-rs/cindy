@@ -5,6 +5,8 @@ use uuid::Uuid;
 pub struct RemoteFnPayload {
     pub uuid: Uuid,
     pub fn_id: String,
+    /// Where the playbook made the call, for events to point at.
+    pub site: Option<crate::event::Site>,
     pub data: Vec<u8>,
 }
 
@@ -33,6 +35,14 @@ pub enum RemoteFnResponse {
 pub struct RemoteFnResponsePayload {
     pub uuid: Uuid,
     pub response: RemoteFnResponse,
+}
+
+/// Worker → orchestrator. A call's events precede its response.
+#[doc(hidden)]
+#[crate::wire]
+pub enum WorkerOutbound {
+    Response(RemoteFnResponsePayload),
+    Event(crate::event::Event),
 }
 
 /// Moves the RPC pipes off fds 0 and 1 — stdout becomes stderr and stdin

@@ -295,24 +295,23 @@ fn apply(state: State) -> crate::Result<super::Return> {
     if satisfied {
         // The content is right; owner and mode may still have drifted.
         if crate::dry_run() {
-            let attrs_ok = super::path::file_attrs_satisfied(&state.dest, &owner, mode);
-            return Ok(super::Return::from_changed(!attrs_ok));
+            if super::path::file_attrs_satisfied(&state.dest, &owner, mode) {
+                return Ok(super::Return::Unchanged);
+            }
+            let change = crate::event::changed(state.dest.display().to_string());
+            return Ok(change.detail(format!("{owner:?} {mode}")).report());
         }
         return super::path::reconcile_file_attrs(&state.dest, &owner, mode);
     }
 
+    let url = redact_url(&state.url);
+    let change =
+        crate::event::changed(state.dest.display().to_string()).detail(format!("<- {url}"));
     if crate::dry_run() {
-        return Ok(super::Return::Changed);
+        return Ok(change.report());
     }
-
     let (uid, gid) = owner.resolve()?;
     let max = state.max_bytes.unwrap_or(super::DEFAULT_MAX_BYTES);
-    let url = redact_url(&state.url);
-
-    let _ = crate::diff::note(
-        &mut std::io::stderr().lock(),
-        &format!("~ {} <- {url}", state.dest.display()),
-    );
 
     let mut request = agent(state.timeout).get(&state.url);
     for (name, value) in &state.headers {
@@ -360,7 +359,7 @@ fn apply(state: State) -> crate::Result<super::Return> {
     }
 
     staged.publish()?;
-    Ok(super::Return::Changed)
+    Ok(change.report())
 }
 
 #[cfg(test)]

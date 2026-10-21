@@ -134,28 +134,29 @@ fn check_system_consistency(
     Ok(())
 }
 
-fn show_diff(name: &str, old: Presence, new: Presence) {
+fn change(name: &str, old: Presence, new: Presence) -> crate::event::Change {
     let view = |presence| State {
         name: name.to_owned(),
         presence,
     };
-    let (old, new) = (view(old), view(new));
-    if old != new {
-        let _ = crate::Diff::diff(&old, &new, &mut std::io::stderr().lock());
-    }
+    crate::event::changed(format!("group {name}")).diff(&view(old), &view(new))
 }
 
 /// Also what a lost create race lands in: the group another run created
 /// may not match the request.
-fn reconcile_existing(name: &str, want: &Presence, live: u32) -> crate::Result<bool> {
+fn reconcile_existing(
+    name: &str,
+    want: &Presence,
+    live: u32,
+) -> crate::Result<Option<crate::event::Change>> {
     check_system_consistency(name, want, Some(live))?;
     let Presence::Present { gid: Some(gid), .. } = *want else {
-        return Ok(false);
+        return Ok(None);
     };
     if gid == live {
-        return Ok(false);
+        return Ok(None);
     }
-    show_diff(name, as_present(live), as_present(gid));
+    let change = change(name, as_present(live), as_present(gid));
     if !crate::dry_run() {
         super::run_check_retry_locks(Command::new("groupmod").args([
             "--gid",
@@ -164,23 +165,23 @@ fn reconcile_existing(name: &str, want: &Presence, live: u32) -> crate::Result<b
             name,
         ]))?;
     }
-    Ok(true)
+    Ok(Some(change))
 }
 
 fn apply(state: State) -> crate::Result<super::Return> {
     let name = &state.name;
-    let changed = match (&state.presence, live_gid(name)?) {
-        (Presence::Absent, None) => false,
+    let change = match (&state.presence, live_gid(name)?) {
+        (Presence::Absent, None) => None,
         (Presence::Absent, Some(live)) => {
-            show_diff(name, as_present(live), Presence::Absent);
+            let change = change(name, as_present(live), Presence::Absent);
             if !crate::dry_run() {
                 super::run_check_retry_locks(Command::new("groupdel").args(["--", name]))?;
             }
-            true
+            Some(change)
         }
         (want @ Presence::Present { gid, system }, None) => {
             check_system_consistency(name, want, None)?;
-            show_diff(name, Presence::Absent, want.clone());
+            let change = change(name, Presence::Absent, want.clone());
             if !crate::dry_run() {
                 let mut cmd = Command::new("groupadd");
                 if *system == Some(true) {
@@ -193,17 +194,18 @@ fn apply(state: State) -> crate::Result<super::Return> {
                     // A concurrent run created it first: reconcile that.
                     match live_gid(name)? {
                         Some(live) if super::is_create_race(&e) => {
-                            reconcile_existing(name, want, live)?;
+                            return Ok(reconcile_existing(name, want, live)?
+                                .map_or(super::Return::Unchanged, crate::event::Change::report));
                         }
                         _ => return Err(e),
                     }
                 }
             }
-            true
+            Some(change)
         }
         (want, Some(live)) => reconcile_existing(name, want, live)?,
     };
-    Ok(super::Return::from_changed(changed))
+    Ok(change.map_or(super::Return::Unchanged, crate::event::Change::report))
 }
 
 #[cfg(test)]

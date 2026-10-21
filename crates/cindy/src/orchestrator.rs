@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use uuid::Uuid;
 
-use crate::common::{RemoteFnPayload, RemoteFnResponse, RemoteFnResponsePayload, WorkerInbound};
+use crate::common::{
+    RemoteFnPayload, RemoteFnResponse, RemoteFnResponsePayload, WorkerInbound, WorkerOutbound,
+};
 
 /// A frame and the budget it holds until it is on the pipe, so at most
 /// `budget` bytes of unwritten frames exist at once.
@@ -110,13 +112,18 @@ pub fn start(
 /// up in memory. A remote panic, or the worker going away, panics here,
 /// so it surfaces through the play's `join!`s.
 #[doc(hidden)]
-pub fn call(fn_id: &'static str, args: Vec<u8>) -> impl std::future::Future<Output = Vec<u8>> {
+pub fn call(
+    fn_id: &'static str,
+    site: crate::event::Site,
+    args: Vec<u8>,
+) -> impl std::future::Future<Output = Vec<u8>> {
     let (tx, rx) = oneshot::channel();
     let dispatch = DISPATCH.get().expect("the RPC channel isn't started");
     let uuid = Uuid::new_v4();
     let payload = RemoteFnPayload {
         uuid,
         fn_id: fn_id.to_string(),
+        site: Some(site),
         data: args,
     };
 
@@ -173,10 +180,13 @@ async fn read_responses(
     loop {
         match stdin.read_until(0x00, &mut buffer).await {
             Ok(0) => break,
-            Ok(_) => match postcard::from_bytes_cobs::<RemoteFnResponsePayload>(&mut buffer) {
-                Ok(response) => {
+            Ok(_) => match postcard::from_bytes_cobs::<WorkerOutbound>(&mut buffer) {
+                Ok(WorkerOutbound::Response(response)) => {
                     let _ = responses.send(response);
                 }
+                // Forwarded here, in arrival order: ahead of the response
+                // that follows them.
+                Ok(WorkerOutbound::Event(event)) => crate::event::forward(event),
                 Err(e) => {
                     // Length only: a response can carry a revealed secret,
                     // and stderr reaches the operator's terminal.

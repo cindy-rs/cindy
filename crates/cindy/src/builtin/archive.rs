@@ -53,16 +53,10 @@ fn apply(state: State) -> crate::Result<super::Return> {
         Some(f) => f,
         None => Format::from_path(&state.dest)?,
     };
-    let _ = crate::diff::note(
-        &mut std::io::stderr().lock(),
-        &format!(
-            "~ {} ({format:?}, {} source(s))",
-            state.dest.display(),
-            state.sources.len(),
-        ),
-    );
+    let change = crate::event::changed(state.dest.display().to_string())
+        .detail(format!("{format:?}, {} source(s)", state.sources.len()));
     if crate::dry_run() {
-        return Ok(super::Return::Changed);
+        return Ok(change.report());
     }
 
     let mode = state.mode.unwrap_or(super::path::Mode(0o644));
@@ -76,7 +70,7 @@ fn apply(state: State) -> crate::Result<super::Return> {
             Format::SevenZ => build_7z(staged, &state),
         },
     )?;
-    Ok(super::Return::Changed)
+    Ok(change.report())
 }
 
 /// Two sources with one final component would silently clobber each

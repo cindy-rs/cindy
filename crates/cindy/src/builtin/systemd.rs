@@ -57,15 +57,17 @@ impl crate::Diff for State {}
 /// ```
 #[crate::remote]
 pub async fn daemon_reload() -> crate::Result<()> {
-    if crate::dry_run() {
-        eprintln!("check mode: would run daemon-reload");
-        return Ok(());
+    if !crate::dry_run() {
+        manager()
+            .await?
+            .reload()
+            .await
+            .context("Daemon-reload failed")?;
     }
-    manager()
-        .await?
-        .reload()
-        .await
-        .context("Daemon-reload failed")
+    let _ = crate::event::changed("systemd")
+        .detail("daemon-reload")
+        .report();
+    Ok(())
 }
 
 /// The full-control entry point; the verbs below cover the common cases.
@@ -421,11 +423,8 @@ async fn apply(state: State) -> crate::Result<super::Return> {
         },
         ..observed.clone()
     };
-    if observed != wanted {
-        let _ = crate::Diff::diff(&observed, &wanted, &mut std::io::stderr().lock());
-    }
-
     let mut changed = false;
+    let mut job_run = None;
     if let Some(want) = state.enablement {
         changed = reconcile_enablement(&manager, &unit, want, file_state).await?;
     }
@@ -441,9 +440,21 @@ async fn apply(state: State) -> crate::Result<super::Return> {
                 run_job(&manager, &unit, job, state.job_timeout).await?;
             }
             changed = true;
+            job_run = Some(job);
         }
     }
-    Ok(super::Return::from_changed(changed))
+    if !changed {
+        return Ok(super::Return::Unchanged);
+    }
+    let mut change = crate::event::changed(unit);
+    if observed != wanted {
+        change = change.diff(&observed, &wanted);
+    }
+    // A restart or reload leaves the state as it was: say it happened.
+    if let Some(job @ (Job::Restart | Job::Reload)) = job_run {
+        change = change.detail(job.verb());
+    }
+    Ok(change.report())
 }
 
 /// Step until systemd reports the wanted state. Each step is followed
@@ -523,10 +534,10 @@ async fn clear_mask_target(unit: &str) -> crate::Result<()> {
         return Ok(());
     }
     let kind = if meta.is_dir() { "directory" } else { "file" };
-    eprintln!(
+    crate::event::warning(format!(
         "mask: removing admin-authored {kind} {} to complete the mask",
         target.display()
-    );
+    ));
     if crate::dry_run() {
         return Ok(());
     }
@@ -578,11 +589,6 @@ async fn run_job(
         other => crate::bail!(
             "the {verb} job on `{unit}` finished as {other:?} — check `journalctl -u {unit}`"
         ),
-    }
-    // A restart or reload leaves the state unchanged, so the diff shows
-    // nothing: say it happened.
-    if matches!(job, Job::Restart | Job::Reload) {
-        let _ = crate::diff::note(&mut std::io::stderr().lock(), &format!("~ {unit} {verb}"));
     }
     Ok(())
 }

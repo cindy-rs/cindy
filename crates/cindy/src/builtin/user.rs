@@ -290,42 +290,43 @@ fn useradd_args(want: &Account) -> Vec<OsString> {
     args
 }
 
-fn show_diff(name: &str, old: Presence, new: Presence) {
+fn change(name: &str, old: Presence, new: Presence) -> crate::event::Change {
     let view = |presence| State {
         name: name.to_owned(),
         presence,
     };
-    let (old, new) = (view(old), view(new));
-    if old != new {
-        let _ = crate::Diff::diff(&old, &new, &mut std::io::stderr().lock());
-    }
+    crate::event::changed(format!("user {name}")).diff(&view(old), &view(new))
 }
 
 /// Also what a lost create race lands in: the account another run
 /// created may not match the request.
-fn reconcile_existing(name: &str, want: &Account, live: &Account) -> crate::Result<bool> {
+fn reconcile_existing(
+    name: &str,
+    want: &Account,
+    live: &Account,
+) -> crate::Result<Option<crate::event::Change>> {
     check_system_consistency(name, want, live.uid)?;
     let Reconciled { args, desired } = reconcile(want, live);
-    show_diff(
+    if args.is_empty() {
+        return Ok(None);
+    }
+    let change = change(
         name,
         Presence::Present(live.clone()),
         Presence::Present(desired),
     );
-    if args.is_empty() {
-        return Ok(false);
-    }
     if !crate::dry_run() {
         super::run_check_retry_locks(Command::new("usermod").args(&args).args(["--", name]))?;
     }
-    Ok(true)
+    Ok(Some(change))
 }
 
 fn apply(state: State) -> crate::Result<super::Return> {
     let name = &state.name;
-    let changed = match (&state.presence, observe(name)?) {
-        (Presence::Absent { .. }, None) => false,
+    let change = match (&state.presence, observe(name)?) {
+        (Presence::Absent { .. }, None) => None,
         (Presence::Absent { remove_home }, Some(live)) => {
-            show_diff(name, Presence::Present(live), state.presence.clone());
+            let change = change(name, Presence::Present(live), state.presence.clone());
             if !crate::dry_run() {
                 let mut cmd = Command::new("userdel");
                 if *remove_home {
@@ -333,11 +334,11 @@ fn apply(state: State) -> crate::Result<super::Return> {
                 }
                 super::run_check_retry_locks(cmd.args(["--", name]))?;
             }
-            true
+            Some(change)
         }
         (Presence::Present(want), None) => {
             check_system_consistency(name, want, None)?;
-            show_diff(
+            let change = change(
                 name,
                 Presence::Absent { remove_home: false },
                 state.presence.clone(),
@@ -349,17 +350,18 @@ fn apply(state: State) -> crate::Result<super::Return> {
                     // A concurrent run created it first: reconcile that.
                     match observe(name)? {
                         Some(live) if super::is_create_race(&e) => {
-                            reconcile_existing(name, want, &live)?;
+                            return Ok(reconcile_existing(name, want, &live)?
+                                .map_or(super::Return::Unchanged, crate::event::Change::report));
                         }
                         _ => return Err(e),
                     }
                 }
             }
-            true
+            Some(change)
         }
         (Presence::Present(want), Some(live)) => reconcile_existing(name, want, &live)?,
     };
-    Ok(super::Return::from_changed(changed))
+    Ok(change.map_or(super::Return::Unchanged, crate::event::Change::report))
 }
 
 #[cfg(test)]

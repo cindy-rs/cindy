@@ -91,6 +91,9 @@ pub async fn orchestrator_init(rpc_in: tokio::fs::File, rpc_out: tokio::fs::File
         fail(e);
     }
 
+    if let Err(e) = crate::event::connect_orchestrator_sink() {
+        fail(e);
+    }
     crate::orchestrator::start(rpc_in, rpc_out, vault_keys);
 }
 

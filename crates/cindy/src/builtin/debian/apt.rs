@@ -484,13 +484,6 @@ fn apply(state: State) -> crate::Result<crate::builtin::Return> {
         .iter()
         .map(|p| desired_view(&observed(p), p, &state))
         .collect();
-    if old_view != new_view {
-        let _ = <Vec<PackageView> as crate::Diff>::diff(
-            &old_view,
-            &new_view,
-            &mut std::io::stderr().lock(),
-        );
-    }
 
     // Only these go to apt: handing it a satisfied unpinned package
     // would upgrade it, which `Present` promises not to.
@@ -505,9 +498,16 @@ fn apply(state: State) -> crate::Result<crate::builtin::Return> {
     };
 
     let plan = plan_holds(&state, &current, &unsatisfied);
-    let changed = changes(&plan, &unsatisfied, &state);
+    if !changes(&plan, &unsatisfied, &state) {
+        return Ok(crate::builtin::Return::Unchanged);
+    }
+    let names: Vec<&str> = state.packages.0.iter().map(|p| p.name.as_str()).collect();
+    let mut change = crate::event::changed(format!("apt {}", names.join(" ")));
+    if old_view != new_view {
+        change = change.diff(&old_view, &new_view);
+    }
     if crate::dry_run() {
-        return Ok(crate::builtin::Return::from_changed(changed));
+        return Ok(change.report());
     }
 
     if !plan.release.is_empty() {
@@ -548,7 +548,7 @@ fn apply(state: State) -> crate::Result<crate::builtin::Return> {
         let verb = if *want_held { "hold" } else { "unhold" };
         run_check_retry_locks(&mut apt_mark(verb, packages))?;
     }
-    Ok(crate::builtin::Return::from_changed(changed))
+    Ok(change.report())
 }
 
 /// Callers also retry on lock contention: unlike `apt-get`, `apt-mark`

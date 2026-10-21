@@ -675,6 +675,7 @@ fn worker_refuses_a_call_before_the_handshake() {
     let call = cindy::common::WorkerInbound::Call(cindy::common::RemoteFnPayload {
         uuid: uuid::Uuid::nil(),
         fn_id: "e2e_localhost::keyless_marker".to_owned(),
+        site: None,
         data: Vec::new(),
     });
     let frame = postcard::to_allocvec_cobs(&call).unwrap();

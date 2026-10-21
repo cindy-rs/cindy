@@ -45,7 +45,7 @@ pub enum Status {
     Skipped,
 }
 
-const SKIPPED_SUCCESS_WARNING: &str = "! success() read on a command --check didn't run: the \
+const SKIPPED_SUCCESS_WARNING: &str = "success() read on a command --check didn't run: the \
      answer is meaningless. If you branch on it, it's a query — use `probe`.";
 
 impl Output {
@@ -57,7 +57,7 @@ impl Output {
     /// wants a [`probe`].
     pub fn success(&self) -> bool {
         if self.status == Status::Skipped {
-            let _ = crate::diff::note(&mut std::io::stderr().lock(), SKIPPED_SUCCESS_WARNING);
+            crate::event::warning(SKIPPED_SUCCESS_WARNING);
         }
         self.status == Status::Exited(0)
     }
@@ -135,21 +135,17 @@ async fn run(
     cmd.kill_on_drop(true);
 
     if !executes(state.effect, crate::dry_run()) {
-        let note = format!("[dry-run] {label} not executed");
-        eprintln!("{note}");
+        crate::event::skipped(label);
         return Ok(Output {
             status: Status::Skipped,
             stdout: String::new(),
-            stderr: note,
+            stderr: format!("[dry-run] {label} not executed"),
         });
     }
     if crate::dry_run() {
         // Every process check mode starts must be visible to the operator:
         // this is where the never-mutate guarantee was handed off.
-        let _ = crate::diff::note(
-            &mut std::io::stderr().lock(),
-            &format!("? probe {label} (asserted read-only)"),
-        );
+        crate::event::probe(label);
     }
 
     let out = match state.timeout {

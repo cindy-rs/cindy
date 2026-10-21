@@ -93,6 +93,17 @@ fn full_run_plays_every_host() {
             format!("managed by cindy for {host}"),
             "the host context (vars) must reach the play"
         );
+        // The builtin's change reaches the output as an event, rendered
+        // by the CLI, pointing at the playbook line that made it.
+        assert!(
+            stderr
+                .lines()
+                .any(|l| l.starts_with(&format!("[{host}] ~ "))
+                    && l.contains(&format!("{host}.config"))
+                    && l.contains("src/main.rs:")
+                    && !l.contains("would change")),
+            "no change event for {host}:\n{stderr}"
+        );
     }
 }
 
@@ -188,6 +199,14 @@ fn check_mode_applies_nothing() {
         assert!(
             !markers.path().join(format!("{host}.config")).exists(),
             "{host} was mutated under --check"
+        );
+        assert!(
+            stderr
+                .lines()
+                .any(|l| l.starts_with(&format!("[{host}] ~ "))
+                    && l.contains(&format!("{host}.config"))
+                    && l.contains("(would change)")),
+            "no would-change event for {host}:\n{stderr}"
         );
         // Remote fns still run under --check (cindy can't know what
         // user code mutates — the flag's own docs say so); their

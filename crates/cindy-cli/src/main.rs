@@ -2,6 +2,7 @@ mod conditional_sudo_command;
 mod limit;
 mod picker;
 mod progress;
+mod render;
 mod secret;
 mod transport;
 
@@ -97,6 +98,29 @@ struct DiscoveredHost {
     transport: Transport,
     platform: &'static platforms::Platform,
     use_sudo: bool,
+}
+
+/// Render the orchestrator's events (one JSON line each, on the socket
+/// it connects to at startup) into the progress view.
+async fn forward_events(
+    listener: tokio::net::UnixListener,
+    tx: tokio::sync::mpsc::UnboundedSender<progress::Msg>,
+    idx: usize,
+) {
+    let Ok((stream, _)) = listener.accept().await else {
+        return;
+    };
+    let mut lines = BufReader::new(stream).lines();
+    while let Ok(Some(line)) = lines.next_line().await {
+        match serde_json::from_str::<cindy::event::Event>(&line) {
+            Ok(event) => {
+                for line in render::lines(&event) {
+                    let _ = tx.send(progress::Msg::Line(idx, progress::Source::Worker, line));
+                }
+            }
+            Err(e) => tracing::warn!("unreadable event from the orchestrator: {e}"),
+        }
+    }
 }
 
 /// Read a child's stderr line by line and forward each (tagged with its
@@ -907,10 +931,18 @@ async fn run_after_launch(
                 // per-host task ends) instead — no size ceiling.
                 let context_file = tempfile::NamedTempFile::new()?;
                 tokio::fs::write(context_file.path(), &host_context_json).await?;
+                let events_dir = tempfile::tempdir()?;
+                let events_socket = events_dir.path().join("events.sock");
+                let mut events = tokio::spawn(forward_events(
+                    tokio::net::UnixListener::bind(&events_socket)?,
+                    progress_tx.clone(),
+                    idx,
+                ));
                 let mut orchestrator_cmd = tokio::process::Command::new(&*orch_path);
                 orchestrator_cmd
                     .kill_on_drop(true)
                     .env("CINDY_HOST_CONTEXT_FILE", context_file.path())
+                    .env("CINDY_EVENTS_SOCKET", &events_socket)
                     .env("CINDY_VAULT_KEYS", &vault_keys_json)
                     .env("CINDY_DRY_RUN", if check_mode { "1" } else { "0" });
                 let mut orchestrator_run = orchestrator_cmd
@@ -981,6 +1013,13 @@ async fn run_after_launch(
                 // alive serving RPC and won't exit on its own, so we wait the
                 // orchestrator and then tear the worker down.
                 let orch_exit = orchestrator_run.wait().await?;
+                // Its exit closes the socket; let the reader drain what's left.
+                if tokio::time::timeout(std::time::Duration::from_secs(2), &mut events)
+                    .await
+                    .is_err()
+                {
+                    events.abort();
+                }
                 // The worker stays alive serving RPC; closing the pipe to it
                 // (by dropping the child, which we took its stdio out of) ends
                 // its read loop so it exits.

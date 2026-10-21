@@ -7,7 +7,9 @@ use std::sync::{Arc, LazyLock};
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
-use crate::common::{RemoteFnPayload, RemoteFnResponse, RemoteFnResponsePayload, WorkerInbound};
+use crate::common::{
+    RemoteFnPayload, RemoteFnResponse, RemoteFnResponsePayload, WorkerInbound, WorkerOutbound,
+};
 
 #[doc(hidden)]
 pub type RemoteFnId = &'static str;
@@ -75,6 +77,8 @@ pub async fn rpc(rpc_in: tokio::fs::File, rpc_out: tokio::fs::File) {
     let budget = crate::common::rpc_byte_budget();
     let (calls_tx, mut calls_rx) = mpsc::unbounded_channel();
     let (writer_tx, writer_rx) = mpsc::unbounded_channel();
+    // One queue for responses and events: a call's events go out first.
+    crate::event::install_worker_sink(writer_tx.clone());
     tokio::spawn(read_frames(rpc_in, budget, calls_tx));
     tokio::spawn(write_frames(rpc_out, writer_rx));
 
@@ -165,18 +169,25 @@ async fn serve(
     // An inner task, so a panic anywhere in the call — argument
     // decoding included — becomes a response, not a dead dispatcher.
     // The panic hook has already printed its location to stderr.
-    let work = tokio::spawn(async move {
+    let call = crate::event::Call {
+        function: payload.fn_id.clone(),
+        site: payload.site.clone(),
+    };
+    let work = tokio::spawn(crate::event::in_call(call, async move {
         let function = REMOTE_FN_MAP
             .get(payload.fn_id.as_str())
             .unwrap_or_else(|| panic!("called an unregistered remote function: {}", payload.fn_id));
         function(&payload.data).await
-    });
+    }));
     let response = match work.await {
         Ok(bytes) => RemoteFnResponse::Ok(bytes),
         Err(e) if e.is_panic() => RemoteFnResponse::Panic(panic_message(&*e.into_panic())),
         Err(_) => RemoteFnResponse::Panic("remote task was cancelled".to_string()),
     };
-    let frame = postcard::to_allocvec_cobs(&RemoteFnResponsePayload { uuid, response })
-        .expect("Failed to serialize response");
+    let frame = postcard::to_allocvec_cobs(&WorkerOutbound::Response(RemoteFnResponsePayload {
+        uuid,
+        response,
+    }))
+    .expect("Failed to serialize response");
     writer.send(frame).expect("Writer channel closed");
 }

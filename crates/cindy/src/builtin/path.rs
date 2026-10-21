@@ -339,17 +339,15 @@ fn apply(state: State) -> crate::Result<super::Return> {
     let dest = &state.destination;
     let old = Observed::read(dest)?;
 
-    if let Observed::Special = old {
+    let change = crate::event::changed(dest.display().to_string());
+    let change = if let Observed::Special = old {
         if state.kind != Kind::Absent {
             crate::bail!(
                 "{} is a special file (socket, FIFO, or device); refusing to manage it",
                 dest.display()
             );
         }
-        let _ = crate::diff::note(
-            &mut std::io::stderr().lock(),
-            &format!("- {} (special file)", dest.display()),
-        );
+        change.detail("special file removed")
     } else {
         if old.satisfies(&state) {
             return Ok(super::Return::Unchanged);
@@ -358,10 +356,10 @@ fn apply(state: State) -> crate::Result<super::Return> {
             destination: dest.clone(),
             kind: old.as_kind(dest),
         };
-        let _ = crate::Diff::diff(&old_view, &state, &mut std::io::stderr().lock());
-    }
+        change.diff(&old_view, &state)
+    };
     if crate::dry_run() {
-        return Ok(super::Return::Changed);
+        return Ok(change.report());
     }
 
     match &state.kind {
@@ -401,7 +399,7 @@ fn apply(state: State) -> crate::Result<super::Return> {
             .context("Couldn't change ownership of symbolic link")?;
         }
     }
-    Ok(super::Return::Changed)
+    Ok(change.report())
 }
 
 /// chown + chmod through an `O_NOFOLLOW` fd, so a path swapped for a
@@ -455,16 +453,11 @@ pub(crate) fn reconcile_file_attrs(
         return Ok(super::Return::Unchanged);
     }
     let (uid, gid) = owner.resolve()?;
-    // A note, not a `State` diff: that would read the content in.
-    let _ = crate::diff::note(
-        &mut std::io::stderr().lock(),
-        &format!(
-            "~ {} {owner:?} {mode} (was {old_owner:?} {old_mode})",
-            path.display()
-        ),
-    );
+    // A detail, not a `State` diff: that would read the content in.
+    let change = crate::event::changed(path.display().to_string())
+        .detail(format!("{owner:?} {mode} (was {old_owner:?} {old_mode})"));
     apply_attrs_nofollow(path, uid, gid, mode, false)?;
-    Ok(super::Return::Changed)
+    Ok(change.report())
 }
 
 /// The directory `path` lives in, `.` for a bare file name.
@@ -671,9 +664,7 @@ mod tests {
                 mode: Mode(0o644),
             },
         };
-        let mut out = Vec::new();
-        crate::Diff::diff(&state(b"hello\nold\n"), &state(b"hello\nnew\n"), &mut out).unwrap();
-        let out = String::from_utf8(out).unwrap();
+        let out = crate::Diff::diff(&state(b"hello\nold\n"), &state(b"hello\nnew\n")).to_string();
         assert!(out.contains("-            old"), "{out}");
         assert!(out.contains("+            new"), "{out}");
         assert!(

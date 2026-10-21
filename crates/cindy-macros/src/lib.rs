@@ -111,17 +111,23 @@ fn into_target(ty: &syn::Type) -> Option<syn::Type> {
     })
 }
 
-/// A sync body runs in `spawn_blocking`, re-raising its panic.
+/// A sync body runs in `spawn_blocking`, re-raising its panic, with
+/// the current event call carried over to its thread.
 fn call_body(c: &Tokens, asyncness: bool, call: Tokens) -> Tokens {
     if asyncness {
         quote! { #call.await }
     } else {
-        quote! {
-            match #c::__reexports::tokio::task::spawn_blocking(move || #call).await {
+        quote! {{
+            let __cindy_call = #c::event::current();
+            match #c::__reexports::tokio::task::spawn_blocking(
+                move || #c::event::blocking(__cindy_call, move || #call),
+            )
+            .await
+            {
                 Ok(v) => v,
                 Err(je) => ::std::panic::resume_unwind(je.into_panic()),
             }
-        }
+        }}
     }
 }
 
@@ -449,9 +455,11 @@ pub fn remote(_args: TokenStream, input: TokenStream) -> TokenStream {
             #[cfg(feature = "orchestrator")]
             #[doc = #outer_doc]
             #(#attrs)*
+            #[track_caller]
             #vis fn #ident (#inputs) -> impl ::std::future::Future<Output = #return_type> {
                 let response = #c::orchestrator::call(
                     #ident::__CINDY_REMOTE_ID,
+                    #c::event::Site::caller(),
                     #c::__reexports::postcard::to_allocvec(&( #(#arg_idents),* ))
                         .expect("Failed to serialize args"),
                 );
@@ -558,10 +566,13 @@ pub fn action(_args: TokenStream, input: TokenStream) -> TokenStream {
             #[#c::remote]
             #vis #maybe_async fn #raw_ident (#(#raw_inputs),*) -> #return_type #block
 
+            // Not `async fn`: `#[track_caller]` makes the call site the
+            // play's line, which a future can't carry.
             #[cfg(feature = "orchestrator")]
             #(#attrs)*
-            #vis async fn #ident (#(#inputs),*) -> #return_type {
-                #raw_ident ( #(#arg_idents.into()),* ).await
+            #[track_caller]
+            #vis fn #ident (#(#inputs),*) -> impl ::std::future::Future<Output = #return_type> {
+                #raw_ident ( #(#arg_idents.into()),* )
             }
 
             // Both builds: worker code calls siblings with it, and the
