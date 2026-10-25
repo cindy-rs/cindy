@@ -28,12 +28,13 @@ cargo install cindy-cli
 Like Ansible, cindy is agent-less: it needs only SSH access to your targets and
 passwordless `sudo` there. Remote workers are cross-compiled with
 [`cross`](https://github.com/cross-rs/cross) + podman, driven automatically by
-`cindy play`. The controller builds your playbook with the local Rust toolchain
-(nightly; `rustup toolchain install nightly`).
+`cindy play`. The controller builds your playbook with the local Rust toolchain:
+stable 1.98 or newer, or nightly for tier-3 targets (their worker needs
+`-Zbuild-std`).
 
 Install `cross` from git — `cargo install cross --git
 https://github.com/cross-rs/cross`. The last release (0.2.5) misreads current
-rustup's `toolchain list` and updates your nightly on every build, so the next
+rustup's `toolchain list` and updates your toolchain on every build, so the next
 run recompiles the orchestrator from scratch.
 
 ## Quickstart

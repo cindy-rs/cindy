@@ -207,13 +207,15 @@ rediscover.
 
 ## Conventions
 
-- Edition 2024, MSRV 1.98. Nightly toolchain is the default (tier-3 builds use
-  `-Zbuild-std`).
+- Edition 2024, MSRV 1.98. Nightly toolchain is the default here (tier-3 builds
+  use `-Zbuild-std`), but playbooks build on stable — CI's `stable` job builds
+  the fixture playbook on 1.98 to keep it that way. No `#![feature]` in the
+  framework or macros.
 - `cross` + podman (no docker) build remote workers; host `$CARGO_HOME` is mounted
   into the build container — keep that leak in mind for anything config-dependent.
   Install `cross` from git, not crates.io: 0.2.5 runs `rustup toolchain add` on
   every build (it can't parse rustup ≥ 1.28's `(active, default)`), updating
-  nightly mid-run so the next orchestrator build starts from scratch.
+  the toolchain mid-run so the next orchestrator build starts from scratch.
 - A dependency used by more than one crate belongs in
   `[workspace.dependencies]`, so versions can't drift apart. Single-consumer
   deps (`zbus_systemd`, `ureq`, `nix`, …) are fine inline — hoisting those buys

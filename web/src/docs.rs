@@ -168,7 +168,11 @@ fn Installation() -> Element {
         P {
             "Install Rust via "
             a { href: "https://rustup.rs", class: "text-ember-400 hover:underline", "rustup" }
-            ". Cindy builds on stable Rust (edition 2024; 1.98 or newer)."
+            ". Cindy builds on stable Rust (edition 2024; 1.98 or newer). Only tier-3 targets "
+            "need nightly: there is no prebuilt standard library for them, so the worker "
+            "builds it with "
+            code { class: "rounded bg-panel px-1.5 py-0.5 font-mono text-sm text-zinc-200", "-Zbuild-std" }
+            "."
         }
         Snippet { src: shell!("$ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh") }
 
@@ -180,7 +184,7 @@ fn Installation() -> Element {
             "), so it runs on the remote with nothing to install there. Cindy drives this with "
             a { href: "https://github.com/cross-rs/cross", class: "text-ember-400 hover:underline", "cross" }
             ", which needs Docker or Podman. Install it from git: the last release (0.2.5) "
-            "misreads current rustup's toolchain list and updates your nightly on every build, "
+            "misreads current rustup's toolchain list and updates your toolchain on every build, "
             "so the next run recompiles everything."
         }
         Snippet { src: shell!("$ cargo install cross --git https://github.com/cross-rs/cross\n# and a container engine, e.g. Docker or Podman, running locally") }
