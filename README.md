@@ -31,6 +31,11 @@ passwordless `sudo` there. Remote workers are cross-compiled with
 `cindy play`. The controller builds your playbook with the local Rust toolchain
 (nightly; `rustup toolchain install nightly`).
 
+Install `cross` from git — `cargo install cross --git
+https://github.com/cross-rs/cross`. The last release (0.2.5) misreads current
+rustup's `toolchain list` and updates your nightly on every build, so the next
+run recompiles the orchestrator from scratch.
+
 ## Quickstart
 
 A playbook is a Rust crate:

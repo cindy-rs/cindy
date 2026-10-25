@@ -211,6 +211,9 @@ rediscover.
   `-Zbuild-std`).
 - `cross` + podman (no docker) build remote workers; host `$CARGO_HOME` is mounted
   into the build container — keep that leak in mind for anything config-dependent.
+  Install `cross` from git, not crates.io: 0.2.5 runs `rustup toolchain add` on
+  every build (it can't parse rustup ≥ 1.28's `(active, default)`), updating
+  nightly mid-run so the next orchestrator build starts from scratch.
 - A dependency used by more than one crate belongs in
   `[workspace.dependencies]`, so versions can't drift apart. Single-consumer
   deps (`zbus_systemd`, `ureq`, `nix`, …) are fine inline — hoisting those buys

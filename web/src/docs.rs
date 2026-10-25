@@ -179,9 +179,11 @@ fn Installation() -> Element {
             code { class: "rounded bg-panel px-1.5 py-0.5 font-mono text-sm text-zinc-200", "<arch>-unknown-linux-musl" }
             "), so it runs on the remote with nothing to install there. Cindy drives this with "
             a { href: "https://github.com/cross-rs/cross", class: "text-ember-400 hover:underline", "cross" }
-            ", which needs Docker or Podman."
+            ", which needs Docker or Podman. Install it from git: the last release (0.2.5) "
+            "misreads current rustup's toolchain list and updates your nightly on every build, "
+            "so the next run recompiles everything."
         }
-        Snippet { src: shell!("$ cargo install cross\n# and a container engine, e.g. Docker or Podman, running locally") }
+        Snippet { src: shell!("$ cargo install cross --git https://github.com/cross-rs/cross\n# and a container engine, e.g. Docker or Podman, running locally") }
 
         H3 { title: "3. The cindy CLI" }
         P { "Install the command-line tool. The binary is named "
